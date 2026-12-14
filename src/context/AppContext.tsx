@@ -23,10 +23,17 @@ import {
 import { sound } from '../utils/soundEffects';
 import {
   saveSikapDataToFirestore,
+  forceSaveSikapDataToFirestore,
   subscribeToSikapData,
   isFirestoreQuotaExceeded,
   SikapCloudData
 } from '../lib/firestoreSync';
+import {
+  isDemoOnlyDataset,
+  shouldPreserveLocalOverCloud,
+  sanitizeDataForDefaultExport,
+  parseBackupOrDefaultBundle,
+} from '../utils/cloudPayload';
 
 interface AppContextType {
   currentUser: User | null;
@@ -127,6 +134,7 @@ interface AppContextType {
   backupData: () => string;
   restoreData: (jsonStr: string) => { success: boolean; message: string };
   resetToDefaultData: () => void;
+  forceSyncToCloud: () => Promise<{ success: boolean; message: string; verifiedStudentCount?: number }>;
 
   // Notifications
   markAllNotificationsRead: () => void;
@@ -238,6 +246,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const isIncomingFromCloud = useRef(false);
   const isPullingFromSheet = useRef(false);
 
+  // Always keep latest state accessible to async cloud callbacks without stale closures
+  const latestStateRef = useRef({
+    students,
+    pointCategories,
+    pointLogs,
+    rewards,
+    redemptions,
+    users,
+    settings,
+    currentUser,
+  });
+
+  useEffect(() => {
+    latestStateRef.current = {
+      students,
+      pointCategories,
+      pointLogs,
+      rewards,
+      redemptions,
+      users,
+      settings,
+      currentUser,
+    };
+  }, [students, pointCategories, pointLogs, rewards, redemptions, users, settings, currentUser]);
+
   // Firestore Real-time Synchronization across all devices
   useEffect(() => {
     let isInitialMount = true;
@@ -255,6 +288,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setIsQuotaExceeded(false);
         if (cloudData.updatedAt) {
           setLastCloudSync(cloudData.updatedAt);
+        }
+
+        const localSnapshot = latestStateRef.current;
+
+        // Safeguard: never overwrite real local data (e.g., 695 imported students) with empty/demo cloud data
+        if (shouldPreserveLocalOverCloud(localSnapshot.students, cloudData.students, INITIAL_STUDENTS)) {
+          const payload: Partial<SikapCloudData> = {
+            students: localSnapshot.students,
+            pointCategories: localSnapshot.pointCategories,
+            pointLogs: localSnapshot.pointLogs,
+            rewards: localSnapshot.rewards,
+            redemptions: localSnapshot.redemptions,
+            users: localSnapshot.users,
+            settings: localSnapshot.settings,
+          };
+          void saveSikapDataToFirestore(
+            payload,
+            localSnapshot.currentUser?.name || 'Auto-Protect Lokal'
+          ).then((ok) => {
+            if (ok) {
+              lastSavedSignature.current = computeSignature(payload);
+              setLastCloudSync(new Date().toISOString());
+              pushNotification({
+                title: 'Data Lokal Diamankan ke Cloud',
+                message: `${localSnapshot.students.length} data siswa lokal otomatis disinkronkan permanen ke Cloud Firestore.`,
+                type: 'sync',
+              });
+            }
+          });
+          isInitialMount = false;
+          return;
         }
 
         // Set flag and record the signature of the incoming cloud data
@@ -314,6 +378,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           console.warn('Firestore real-time status:', error);
           setIsCloudConnected(false);
         }
+      },
+      () => {
+        // Firestore doc doesn't exist yet: if localStorage already holds real data (e.g. 695 students), seed cloud automatically!
+        setIsCloudConnected(true);
+        const localSnapshot = latestStateRef.current;
+        if (!isDemoOnlyDataset(localSnapshot.students, INITIAL_STUDENTS)) {
+          const payload: Partial<SikapCloudData> = {
+            students: localSnapshot.students,
+            pointCategories: localSnapshot.pointCategories,
+            pointLogs: localSnapshot.pointLogs,
+            rewards: localSnapshot.rewards,
+            redemptions: localSnapshot.redemptions,
+            users: localSnapshot.users,
+            settings: localSnapshot.settings,
+          };
+          void saveSikapDataToFirestore(
+            payload,
+            localSnapshot.currentUser?.name || 'Migrasi Data Lokal'
+          ).then((ok) => {
+            if (ok) {
+              lastSavedSignature.current = computeSignature(payload);
+              setLastCloudSync(new Date().toISOString());
+              pushNotification({
+                title: 'Data Lokal Berhasil Diunggah ke Cloud',
+                message: `Sebanyak ${localSnapshot.students.length} data siswa dari perangkat ini kini tersimpan permanen di Cloud Firestore!`,
+                type: 'sync',
+              });
+            }
+          });
+        }
+        isInitialMount = false;
       }
     );
 
@@ -406,7 +501,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem(`${LOCAL_STORAGE_KEY}_SETTINGS`, JSON.stringify(settings));
   }, [settings]);
 
-  // Debounced auto-save to Cloud Firestore ONLY for local user edits (not snapshot echoes)
+  // Debounced auto-save to Cloud Firestore ONLY for local user edits (not snapshot echoes or untouched demo)
   const isInitialLoad = useRef(true);
   useEffect(() => {
     // Skip writing on first app load
@@ -420,6 +515,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     // Skip writing if the state update was triggered by an incoming cloud snapshot
     if (isIncomingFromCloud.current) {
+      return;
+    }
+    // Skip auto-writing untouched 8-student demo data
+    if (
+      isDemoOnlyDataset(students, INITIAL_STUDENTS) &&
+      pointLogs.length === INITIAL_LOGS.length &&
+      settings.schoolName === INITIAL_SETTINGS.schoolName
+    ) {
       return;
     }
 
@@ -1604,48 +1707,101 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Backup & Restore
   const backupData = useCallback((): string => {
-    const backupObj = {
-      version: '1.0.0',
-      exportedAt: new Date().toISOString(),
-      schoolName: settings.schoolName,
+    const backupObj = sanitizeDataForDefaultExport({
       users,
       students,
       pointCategories,
       pointLogs,
       rewards,
       redemptions,
-      settings
-    };
+      settings,
+    });
     return JSON.stringify(backupObj, null, 2);
   }, [users, students, pointCategories, pointLogs, rewards, redemptions, settings]);
 
   const restoreData = useCallback((jsonStr: string): { success: boolean; message: string } => {
-    try {
-      const data = JSON.parse(jsonStr);
-      if (!data.students || !Array.isArray(data.students)) {
-        return { success: false, message: 'Format file backup tidak valid (data siswa tidak ditemukan).' };
-      }
+    const parsed = parseBackupOrDefaultBundle(jsonStr);
+    if (!parsed.success || !parsed.data) {
+      return { success: false, message: parsed.message };
+    }
 
-      if (data.users) setUsers(data.users);
-      if (data.students) setStudents(data.students);
-      if (data.pointCategories) setPointCategories(data.pointCategories);
-      if (data.pointLogs) setPointLogs(data.pointLogs);
-      if (data.rewards) setRewards(data.rewards);
-      if (data.redemptions) setRedemptions(data.redemptions);
-      if (data.settings) setSettings(data.settings);
+    const data = parsed.data;
+    const nextUsers = data.users || users;
+    const nextStudents = data.students || students;
+    const nextCategories = data.pointCategories || pointCategories;
+    const nextLogs = data.pointLogs || pointLogs;
+    const nextRewards = data.rewards || rewards;
+    const nextRedemptions = data.redemptions || redemptions;
+    const nextSettings = data.settings || settings;
 
+    if (data.users) setUsers(data.users);
+    if (data.students) setStudents(data.students);
+    if (data.pointCategories) setPointCategories(data.pointCategories);
+    if (data.pointLogs) setPointLogs(data.pointLogs);
+    if (data.rewards) setRewards(data.rewards);
+    if (data.redemptions) setRedemptions(data.redemptions);
+    if (data.settings) setSettings(data.settings);
+
+    // Immediately persist restored data to Cloud Firestore so it survives across hosted URLs
+    void syncToCloud(
+      {
+        users: nextUsers,
+        students: nextStudents,
+        pointCategories: nextCategories,
+        pointLogs: nextLogs,
+        rewards: nextRewards,
+        redemptions: nextRedemptions,
+        settings: nextSettings,
+      },
+      currentUser?.name || 'Restore Database'
+    );
+
+    sound.playPositiveChime();
+    pushNotification({
+      title: 'Restore Database Berhasil',
+      message: `Sebanyak ${nextStudents.length} data siswa berhasil dipulihkan dan disinkronkan.`,
+      type: 'system'
+    });
+
+    return { success: true, message: `Data SIKAP (${nextStudents.length} siswa) berhasil dipulihkan & disimpan permanen!` };
+  }, [users, students, pointCategories, pointLogs, rewards, redemptions, settings, currentUser?.name, syncToCloud, pushNotification]);
+
+  const forceSyncToCloud = useCallback(async () => {
+    setIsSyncing(true);
+    const snap = latestStateRef.current;
+    const payload: SikapCloudData = {
+      students: snap.students,
+      pointCategories: snap.pointCategories,
+      pointLogs: snap.pointLogs,
+      rewards: snap.rewards,
+      redemptions: snap.redemptions,
+      users: snap.users,
+      settings: snap.settings,
+      updatedAt: new Date().toISOString(),
+      updatedBy: snap.currentUser?.name || 'Admin SIKAP',
+    };
+
+    const res = await forceSaveSikapDataToFirestore(payload, snap.currentUser?.name || 'Admin SIKAP');
+    setIsSyncing(false);
+
+    if (res.success) {
+      lastSavedSignature.current = computeSignature(payload);
+      setLastCloudSync(new Date().toISOString());
+      setIsCloudConnected(true);
+      setIsQuotaExceeded(false);
       sound.playPositiveChime();
       pushNotification({
-        title: 'Restore Database Berhasil',
-        message: 'Seluruh data SIKAP berhasil dipulihkan dari file backup.',
-        type: 'system'
+        title: 'Data Tersimpan Permanen di Cloud',
+        message: res.message,
+        type: 'sync',
       });
-
-      return { success: true, message: 'Data SIKAP berhasil dipulihkan secara lengkap!' };
-    } catch {
-      return { success: false, message: 'Gagal membaca file JSON backup. Pastikan format valid.' };
+    } else if (isFirestoreQuotaExceeded()) {
+      setIsQuotaExceeded(true);
+      setIsCloudConnected(false);
     }
-  }, [pushNotification]);
+
+    return res;
+  }, [computeSignature, pushNotification]);
 
   const resetToDefaultData = useCallback(() => {
     setUsers(INITIAL_USERS);
@@ -1897,6 +2053,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         backupData,
         restoreData,
         resetToDefaultData,
+        forceSyncToCloud,
         markAllNotificationsRead,
         clearNotifications,
       }}

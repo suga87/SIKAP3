@@ -18,7 +18,10 @@ import {
   HelpCircle,
   Sparkles,
   Cloud,
-  Check
+  Check,
+  Database,
+  RefreshCw,
+  FileCode2
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
@@ -50,10 +53,16 @@ const PRESET_LOGOS = [
 export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({ isOpen, onClose }) => {
   const {
     settings,
+    students,
+    pointLogs,
+    pointCategories,
+    rewards,
     updateSettings,
     backupData,
     restoreData,
     resetToDefaultData,
+    forceSyncToCloud,
+    isSyncing,
     isCloudConnected,
     lastCloudSync
   } = useApp();
@@ -84,7 +93,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({ isOpen, 
 
   if (!isOpen) return null;
 
-  // Handle Logo Upload via File (Base64)
+  // Handle Logo Upload via File (Resized Base64 so Firestore doc stays lightweight)
   const handleLogoFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -101,11 +110,43 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({ isOpen, 
 
     const reader = new FileReader();
     reader.onload = (event) => {
-      const base64 = event.target?.result as string;
-      setSchoolSettings((prev) => ({ ...prev, schoolLogo: base64 }));
-      setFeedbackMsg({ type: 'success', text: 'Logo baru berhasil dimuat. Klik "Simpan Data Sekolah" untuk menerapkan.' });
+      const dataUrl = event.target?.result as string;
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 256;
+        const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          const compressed = canvas.toDataURL('image/png', 0.85);
+          setSchoolSettings((prev) => ({ ...prev, schoolLogo: compressed }));
+        } else {
+          setSchoolSettings((prev) => ({ ...prev, schoolLogo: dataUrl }));
+        }
+        setFeedbackMsg({ type: 'success', text: 'Logo baru berhasil dimuat. Klik "Simpan Data Sekolah" untuk menerapkan.' });
+      };
+      img.onerror = () => {
+        setSchoolSettings((prev) => ({ ...prev, schoolLogo: dataUrl }));
+        setFeedbackMsg({ type: 'success', text: 'Logo baru berhasil dimuat. Klik "Simpan Data Sekolah" untuk menerapkan.' });
+      };
+      img.src = dataUrl;
     };
     reader.readAsDataURL(file);
+  };
+
+  // Handle Force Cloud Sync (Permanent Hosting Persistence)
+  const handleForceCloudSync = async () => {
+    setFeedbackMsg(null);
+    const res = await forceSyncToCloud();
+    setFeedbackMsg({
+      type: res.success ? 'success' : 'error',
+      text: res.message,
+    });
   };
 
   // Handle Download Backup JSON
@@ -119,6 +160,26 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({ isOpen, 
     a.click();
     URL.revokeObjectURL(url);
     setFeedbackMsg({ type: 'success', text: 'File backup JSON berhasil diunduh ke perangkat Anda!' });
+  };
+
+  // Handle Download Default Seed Bundle (defaultData.json)
+  const handleDownloadDefaultSeed = () => {
+    const raw = JSON.parse(backupData());
+    const seedBundle = {
+      enabled: true,
+      ...raw,
+    };
+    const blob = new Blob([JSON.stringify(seedBundle, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'defaultData.json';
+    a.click();
+    URL.revokeObjectURL(url);
+    setFeedbackMsg({
+      type: 'success',
+      text: `File defaultData.json (${students.length} siswa) berhasil diunduh. Data siap ditanamkan permanen ke aplikasi.`,
+    });
   };
 
   // Handle Restore File Upload
@@ -159,8 +220,10 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({ isOpen, 
         {/* Header Modal */}
         <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-purple-950 p-4 text-white relative shrink-0">
           <button
+            type="button"
             onClick={onClose}
-            className="absolute top-3.5 right-3.5 p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
+            aria-label="Tutup Pengaturan"
+            className="absolute top-3.5 right-3.5 p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -609,41 +672,61 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({ isOpen, 
           {/* TAB 3: BACKUP & RESTORE DATA */}
           {activeSubTab === 'backup' && (
             <div className="space-y-4">
-              {/* Cloud Firestore Status Banner */}
-              <div className="p-4 rounded-xl bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
-                    isCloudConnected
-                      ? 'bg-emerald-100 border-emerald-300 text-emerald-700'
-                      : 'bg-amber-100 border-amber-300 text-amber-700'
-                  }`}>
-                    <Cloud className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h4 className="text-xs font-bold text-slate-900">
-                        Google Cloud Firestore Database
-                      </h4>
-                      <span className={`inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
-                        isCloudConnected
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}>
-                        <span className={`w-1.5 h-1.5 rounded-full ${isCloudConnected ? 'bg-emerald-600 animate-pulse' : 'bg-amber-600'}`} />
-                        {isCloudConnected ? 'Tersambung Real-time' : 'Offline'}
-                      </span>
+              {/* Live Data Summary & Permanent Hosting Sync */}
+              <div className="p-4 rounded-xl bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200/80 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                      isCloudConnected
+                        ? 'bg-emerald-100 border-emerald-300 text-emerald-700'
+                        : 'bg-amber-100 border-amber-300 text-amber-700'
+                    }`}>
+                      <Cloud className="w-5 h-5" />
                     </div>
-                    <p className="text-[11px] text-slate-600 mt-0.5">
-                      {isCloudConnected
-                        ? 'Setiap poin prestasi, pelanggaran, atau murid baru otomatis disinkronkan ke cloud secara instan.'
-                        : 'Aplikasi beroperasi dalam mode offline dan akan otomatis menyinkronkan saat jaringan tersedia.'}
-                    </p>
-                    {lastCloudSync && (
-                      <p className="text-[10px] text-slate-400 mt-1">
-                        Sinkronisasi terakhir: {new Date(lastCloudSync).toLocaleString('id-ID')}
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h4 className="text-xs font-bold text-slate-900">
+                          Google Cloud Firestore (Data Permanen Hosting)
+                        </h4>
+                        <span className={`inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
+                          isCloudConnected
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${isCloudConnected ? 'bg-emerald-600 animate-pulse' : 'bg-amber-600'}`} />
+                          {isCloudConnected ? 'Tersambung Real-time' : 'Offline'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                        Data aktif saat ini: <strong>{students.length} Murid</strong>,{' '}
+                        <strong>{pointLogs.length} Log Poin</strong>,{' '}
+                        <strong>{pointCategories.length} Kategori</strong>,{' '}
+                        <strong>{rewards.length} Hadiah</strong>.
                       </p>
-                    )}
+                      {lastCloudSync && (
+                        <p className="text-[10px] text-slate-500 mt-0.5">
+                          Sinkronisasi cloud terakhir: {new Date(lastCloudSync).toLocaleString('id-ID')}
+                        </p>
+                      )}
+                    </div>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={handleForceCloudSync}
+                    disabled={isSyncing}
+                    className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-xs shadow-sm flex items-center justify-center gap-1.5 transition-colors shrink-0 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                    <span>{isSyncing ? 'Menyimpan...' : 'Simpan Permanen ke Cloud'}</span>
+                  </button>
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-white/80 border border-blue-200/70 text-[11px] text-slate-700 flex items-start gap-2">
+                  <Database className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                  <span>
+                    Klik <strong>Simpan Permanen ke Cloud</strong> untuk mengunci seluruh {students.length} data murid ke database Cloud Firestore secara terpecah (mendukung ribuan siswa) agar saat aplikasi di-hosting atau dibuka dari perangkat lain, datanya tetap sama.
+                  </span>
                 </div>
               </div>
 
@@ -676,7 +759,8 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({ isOpen, 
                   </button>
 
                   {/* Restore Button */}
-                  <div
+                  <button
+                    type="button"
                     onClick={() => fileInputRef.current?.click()}
                     className="p-3.5 rounded-xl bg-white border border-purple-200 hover:border-purple-500 hover:shadow-sm transition-all text-left flex items-center justify-between cursor-pointer group"
                   >
@@ -696,8 +780,25 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({ isOpen, 
                       </p>
                     </div>
                     <Upload className="w-5 h-5 text-purple-600 shrink-0 ml-2" />
-                  </div>
+                  </button>
                 </div>
+
+                {/* Export as Built-in Default Seed */}
+                <button
+                  type="button"
+                  onClick={handleDownloadDefaultSeed}
+                  className="w-full p-3 rounded-xl bg-white border border-indigo-200 hover:border-indigo-500 hover:shadow-sm transition-all text-left flex items-center justify-between cursor-pointer group"
+                >
+                  <div>
+                    <h5 className="text-xs font-bold text-slate-900 group-hover:text-indigo-700 transition-colors">
+                      Ekspor Data Bawaan Aplikasi (defaultData.json)
+                    </h5>
+                    <p className="text-[10px] text-slate-500 mt-0.5">
+                      Unduh snapshot {students.length} siswa dalam format data bawaan statis untuk ditanamkan ke kode sumber aplikasi.
+                    </p>
+                  </div>
+                  <FileCode2 className="w-5 h-5 text-indigo-600 shrink-0 ml-2" />
+                </button>
               </div>
 
               {/* Reset Default Data */}

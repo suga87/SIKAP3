@@ -13,6 +13,7 @@ import { LoginView } from './components/LoginView';
 import { SheetSyncModal } from './components/SheetSyncModal';
 import { BackupRestoreModal } from './components/BackupRestoreModal';
 import { ManageTeachersModal } from './components/ManageTeachersModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 const AppContent: React.FC = () => {
   const { activeTab, currentUser, setActiveTab } = useApp();
@@ -71,8 +72,10 @@ const AppContent: React.FC = () => {
 
 export default function App() {
   return (
-    <AppProvider>
-      <AppContent />
-    </AppProvider>
+    <ErrorBoundary>
+      <AppProvider>
+        <AppContent />
+      </AppProvider>
+    </ErrorBoundary>
   );
 }

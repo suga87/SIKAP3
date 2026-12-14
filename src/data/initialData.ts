@@ -1,6 +1,26 @@
 import { Student, PointCategory, Reward, User, AppSettings, PointLog } from '../types';
+import bundledDefaultRaw from './defaultData.json';
 
-export const INITIAL_USERS: User[] = [
+interface BundledDefaultShape {
+  enabled?: boolean;
+  users?: User[];
+  students?: Student[];
+  pointCategories?: PointCategory[];
+  pointLogs?: PointLog[];
+  rewards?: Reward[];
+  settings?: AppSettings;
+}
+
+const BUNDLED_DEFAULT = bundledDefaultRaw as BundledDefaultShape;
+const HAS_BUNDLED_STUDENTS =
+  Boolean(BUNDLED_DEFAULT?.enabled !== false) &&
+  Array.isArray(BUNDLED_DEFAULT?.students) &&
+  BUNDLED_DEFAULT.students.length > 0;
+
+export const INITIAL_USERS: User[] =
+  HAS_BUNDLED_STUDENTS && Array.isArray(BUNDLED_DEFAULT.users) && BUNDLED_DEFAULT.users.length > 0
+    ? BUNDLED_DEFAULT.users
+    : [
   {
     id: 'usr_admin',
     username: 'admin',
@@ -48,7 +68,7 @@ export const INITIAL_USERS: User[] = [
   }
 ];
 
-export const INITIAL_STUDENTS: Student[] = [
+const DEMO_STUDENTS: Student[] = [
   {
     id: 'std_001',
     nisn: '0081234561',
@@ -179,7 +199,11 @@ export const INITIAL_STUDENTS: Student[] = [
   }
 ];
 
-export const INITIAL_POINT_CATEGORIES: PointCategory[] = [
+export const INITIAL_STUDENTS: Student[] = HAS_BUNDLED_STUDENTS
+  ? (BUNDLED_DEFAULT.students as Student[])
+  : DEMO_STUDENTS;
+
+const DEMO_POINT_CATEGORIES: PointCategory[] = [
   // POSITIF
   {
     id: 'cat_pos_1',
@@ -313,7 +337,14 @@ export const INITIAL_POINT_CATEGORIES: PointCategory[] = [
   }
 ];
 
-export const INITIAL_REWARDS: Reward[] = [
+export const INITIAL_POINT_CATEGORIES: PointCategory[] =
+  HAS_BUNDLED_STUDENTS &&
+  Array.isArray(BUNDLED_DEFAULT.pointCategories) &&
+  BUNDLED_DEFAULT.pointCategories.length > 0
+    ? BUNDLED_DEFAULT.pointCategories
+    : DEMO_POINT_CATEGORIES;
+
+const DEMO_REWARDS: Reward[] = [
   {
     id: 'rew_1',
     title: 'Paket Alat Tulis Premium SIKAP',
@@ -370,7 +401,12 @@ export const INITIAL_REWARDS: Reward[] = [
   }
 ];
 
-export const INITIAL_SETTINGS: AppSettings = {
+export const INITIAL_REWARDS: Reward[] =
+  HAS_BUNDLED_STUDENTS && Array.isArray(BUNDLED_DEFAULT.rewards)
+    ? BUNDLED_DEFAULT.rewards
+    : DEMO_REWARDS;
+
+const DEMO_SETTINGS: AppSettings = {
   schoolName: 'SMA Negeri 1 Prestasi Bangsa',
   schoolLogo: 'https://images.unsplash.com/photo-1599305445671-ac291c95aaa9?w=150&auto=format&fit=crop&q=80',
   npsn: '20108990',
@@ -391,7 +427,12 @@ export const INITIAL_SETTINGS: AppSettings = {
   lastSyncedAt: undefined,
 };
 
-export const INITIAL_LOGS: PointLog[] = [
+export const INITIAL_SETTINGS: AppSettings =
+  HAS_BUNDLED_STUDENTS && BUNDLED_DEFAULT.settings
+    ? BUNDLED_DEFAULT.settings
+    : DEMO_SETTINGS;
+
+const DEMO_LOGS: PointLog[] = [
   {
     id: 'log_1',
     studentId: 'std_001',
@@ -478,3 +519,10 @@ export const INITIAL_LOGS: PointLog[] = [
     notifiedParent: true,
   }
 ];
+
+export const INITIAL_LOGS: PointLog[] =
+  HAS_BUNDLED_STUDENTS && Array.isArray(BUNDLED_DEFAULT.pointLogs)
+    ? BUNDLED_DEFAULT.pointLogs
+    : DEMO_LOGS;
+
+export const IS_BUNDLED_DATA_ACTIVE = HAS_BUNDLED_STUDENTS;

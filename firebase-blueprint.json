@@ -1,0 +1,112 @@
+{
+  "entities": {
+    "SchoolDatabase": {
+      "title": "SchoolDatabase",
+      "description": "Primary school configuration, users, categories, rewards, redemptions, and chunk metadata for SIKAP.",
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Schema version (1 for inline, 2 for chunked storage)."
+        },
+        "students": {
+          "type": "array",
+          "description": "Inline students array for small datasets or empty when chunked."
+        },
+        "pointLogs": {
+          "type": "array",
+          "description": "Inline point logs array for small datasets or empty when chunked."
+        },
+        "studentChunkCount": {
+          "type": "integer",
+          "description": "Number of student chunk documents stored under chunks subcollection."
+        },
+        "logChunkCount": {
+          "type": "integer",
+          "description": "Number of point log chunk documents stored under chunks subcollection."
+        },
+        "studentCount": {
+          "type": "integer",
+          "description": "Total number of students."
+        },
+        "logCount": {
+          "type": "integer",
+          "description": "Total number of point logs."
+        },
+        "pointCategories": {
+          "type": "array",
+          "description": "Point rubric categories."
+        },
+        "rewards": {
+          "type": "array",
+          "description": "Reward catalog items."
+        },
+        "redemptions": {
+          "type": "array",
+          "description": "Student reward redemption requests."
+        },
+        "users": {
+          "type": "array",
+          "description": "Admin and teacher accounts."
+        },
+        "settings": {
+          "type": "object",
+          "description": "School profile, thresholds, and Google Sheets configuration."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 100,
+          "description": "ISO timestamp of last update."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 150,
+          "description": "Display name of user who triggered the last sync."
+        }
+      },
+      "required": ["updatedAt"]
+    },
+    "DataChunk": {
+      "title": "DataChunk",
+      "description": "Chunked array document for storing large student or point log datasets under Firestore 1 MiB limit.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["students", "logs"],
+          "description": "Entity type stored in this chunk."
+        },
+        "chunkIndex": {
+          "type": "integer",
+          "description": "Zero-based chunk index."
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded slice of student or point log records."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 100,
+          "description": "ISO timestamp of chunk write."
+        }
+      },
+      "required": ["kind", "chunkIndex", "items", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/schools/sikap_primary_data": {
+      "schema": {
+        "$ref": "#/entities/SchoolDatabase"
+      },
+      "description": "Primary school data document for SIKAP real-time synchronization."
+    },
+    "/schools/sikap_primary_data/chunks/{chunkId}": {
+      "schema": {
+        "$ref": "#/entities/DataChunk"
+      },
+      "description": "Chunked student and point log documents for datasets exceeding 100 records."
+    }
+  }
+}

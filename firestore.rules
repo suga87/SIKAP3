@@ -1,10 +1,79 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Sistem SIKAP: Izinkan baca dan tulis untuk koleksi data sekolah
-    // Memungkinkan sinkronisasi antar guru, siswa, dan orang tua
+    // Global default-deny catch-all
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
+    }
+
+    // Connection check document used on startup
+    match /test/connection {
+      allow get: if true;
+    }
+
+    function isValidSchoolDoc(data) {
+      return data.keys().hasOnly([
+        'schemaVersion',
+        'students',
+        'pointLogs',
+        'studentChunkCount',
+        'logChunkCount',
+        'studentCount',
+        'logCount',
+        'pointCategories',
+        'rewards',
+        'redemptions',
+        'users',
+        'settings',
+        'updatedAt',
+        'updatedBy'
+      ])
+      && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 100))
+      && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 150))
+      && (!('schemaVersion' in data) || (data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 10))
+      && (!('studentChunkCount' in data) || (data.studentChunkCount is int && data.studentChunkCount >= 0 && data.studentChunkCount <= 200))
+      && (!('logChunkCount' in data) || (data.logChunkCount is int && data.logChunkCount >= 0 && data.logChunkCount <= 200))
+      && (!('studentCount' in data) || (data.studentCount is int && data.studentCount >= 0 && data.studentCount <= 50000))
+      && (!('logCount' in data) || (data.logCount is int && data.logCount >= 0 && data.logCount <= 100000))
+      && (!('students' in data) || (data.students is list && data.students.size() <= 1000))
+      && (!('pointLogs' in data) || (data.pointLogs is list && data.pointLogs.size() <= 1000))
+      && (!('pointCategories' in data) || (data.pointCategories is list && data.pointCategories.size() <= 500))
+      && (!('rewards' in data) || (data.rewards is list && data.rewards.size() <= 500))
+      && (!('redemptions' in data) || (data.redemptions is list && data.redemptions.size() <= 2000))
+      && (!('users' in data) || (data.users is list && data.users.size() <= 500))
+      && (!('settings' in data) || data.settings is map);
+    }
+
+    function isValidChunkId(chunkId) {
+      return chunkId is string
+        && chunkId.size() <= 32
+        && chunkId.matches('^(students|logs)_[0-9]+$');
+    }
+
+    function isValidChunkDoc(data) {
+      return data.keys().hasAll(['kind', 'chunkIndex', 'items', 'updatedAt'])
+        && data.keys().hasOnly(['kind', 'chunkIndex', 'items', 'updatedAt'])
+        && data.kind in ['students', 'logs']
+        && data.chunkIndex is int
+        && data.chunkIndex >= 0
+        && data.chunkIndex <= 200
+        && data.items is list
+        && data.items.size() <= 350
+        && data.updatedAt is string
+        && data.updatedAt.size() <= 100;
+    }
+
+    // Primary school document (supports SIKAP custom username/NISN session auth)
+    match /schools/sikap_primary_data {
+      allow get: if true;
+      allow create, update: if isValidSchoolDoc(request.resource.data);
+
+      // Chunked subcollection for large student/log datasets (e.g., 695+ students)
+      match /chunks/{chunkId} {
+        allow get: if isValidChunkId(chunkId);
+        allow create, update: if isValidChunkId(chunkId) && isValidChunkDoc(request.resource.data);
+        allow delete: if isValidChunkId(chunkId);
+      }
     }
   }
 }
