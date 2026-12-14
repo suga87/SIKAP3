@@ -1,0 +1,10 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Sistem SIKAP: Izinkan baca dan tulis untuk koleksi data sekolah
+    // Memungkinkan sinkronisasi antar guru, siswa, dan orang tua
+    match /{document=**} {
+      allow read, write: if true;
+    }
+  }
+}

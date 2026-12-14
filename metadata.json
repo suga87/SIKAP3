@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix SIKAP - Sistem Informasi Karakter dan Poin Murid",
+  "description": "Aplikasi pencatatan karakter dan poin murid berbasis Google Apps Script dan Spreadsheet online dengan dashboard peringkat, portal orang tua/siswa, impor Excel, cetak PDF, dan katalog hadiah.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
